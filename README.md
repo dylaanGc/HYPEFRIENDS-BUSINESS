@@ -50,6 +50,7 @@ Se requiere HTTPS; en iPhone, una PWA instalada y una versión compatible de iOS
 3. Los únicos usuarios son los dos socios: la aplicación y la migración los configuran ambos como administradores con acceso completo. No es necesario crear roles separados ni ocultar secciones.
 4. Los productos publicados usan `store_product_id`, categoría, descripción, fotografía, talla y variantes. Al guardar o desactivar un producto, el trigger actualiza `web_store_catalog` y la tienda.
 5. Las ventas locales usan la función RPC `create_local_sale`; bloquean la variante y impiden stock negativo. Los pedidos web y sus cancelaciones también concilian las variantes centrales.
+6. Para una base que ya ejecutó estas migraciones, ejecuta `supabase-product-categories-pants-jackets-bags.sql` en Supabase SQL Editor para agregar las categorías Pants, Jackets y Bags.
 
 ## Fechas de lanzamiento de prendas
 Para programar desde Finanzas cuándo se puede comprar un producto en la tienda, ejecuta `supabase-product-launch-date.sql` en Supabase SQL Editor después de `supabase-unification.sql`. Luego edita el producto en **Inventario → Editar** y completa **Fecha de lanzamiento en tienda** con la hora de Costa Rica. La tienda lo mostrará como “Próximamente” y el checkout rechazará la compra hasta esa fecha. Deja el campo vacío para venderlo inmediatamente. La fecha y hora se sincronizan automáticamente con el catálogo web.

@@ -19,7 +19,7 @@ create table if not exists public.product_categories (
   active boolean not null default true
 );
 insert into public.product_categories(name,slug,sort_order) values
-('Camisetas','tee',10),('Hoodies','hoodie',20),('Shorts','short',30),('Gorras','cap',40),('Accesorios','accessory',50)
+('Camisetas','tee',10),('Hoodies','hoodie',20),('Pants','pants',25),('Shorts','short',30),('Jackets','jackets',35),('Gorras','cap',40),('Bags','bags',45),('Accesorios','accessory',50)
 on conflict (slug) do nothing;
 
 alter table public.products add column if not exists description text;

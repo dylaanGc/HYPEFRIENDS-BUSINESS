@@ -896,7 +896,19 @@ function openProduct(id=null){
   const product=id?state.products.find(row=>row.id===id):null;
   const variants=product?.variants||[];
   const sizes=variants.length?variants.map(v=>`${v.size}:${v.stock}${v.color?`:${v.color}`:''}`).join(', '):(product?.size?`${product.size}:${Number(product.stock||0)}`:'S:0, M:0, L:0, XL:0');
-  const categoryOptions=(state.categories.length?state.categories:[{slug:'tee',name:'Camisetas'},{slug:'hoodie',name:'Hoodies'},{slug:'short',name:'Shorts'},{slug:'cap',name:'Gorras'},{slug:'accessory',name:'Accesorios'}]);
+  const defaultCategories=[
+    {slug:'tee',name:'Camisetas',sort_order:10},
+    {slug:'hoodie',name:'Hoodies',sort_order:20},
+    {slug:'pants',name:'Pants',sort_order:25},
+    {slug:'short',name:'Shorts',sort_order:30},
+    {slug:'jackets',name:'Jackets',sort_order:35},
+    {slug:'cap',name:'Gorras',sort_order:40},
+    {slug:'bags',name:'Bags',sort_order:45},
+    {slug:'accessory',name:'Accesorios',sort_order:50}
+  ];
+  const categoriesBySlug=new Map(defaultCategories.map(category=>[category.slug,category]));
+  state.categories.forEach(category=>categoriesBySlug.set(category.slug,category));
+  const categoryOptions=[...categoriesBySlug.values()].sort((a,b)=>Number(a.sort_order||0)-Number(b.sort_order||0));
   modal(`<h2>${product?'EDITAR PRODUCTO':'NUEVO PRODUCTO'}</h2><div class="form"><label>Nombre<input id="pName" required value="${escapeHtml(product?.name||'')}"></label><label>Descripción<textarea id="pDescription">${escapeHtml(product?.description||'')}</textarea></label><div class="form-grid"><label>Categoría<select id="pCategory">${categoryOptions.map(cat=>`<option value="${escapeHtml(cat.slug)}" ${(product?.category_slug||product?.category||'tee')===cat.slug?'selected':''}>${escapeHtml(cat.name)}</option>`).join('')}</select></label><label>Publicación<select id="pPublish"><option value="true" ${product?.publish_online!==false?'selected':''}>Publicar en tienda</option><option value="false" ${product?.publish_online===false?'selected':''}>Desactivado</option></select></label><label>Fecha de lanzamiento en tienda (opcional)<input id="pDropAvailableAt" type="datetime-local" step="60" value="${escapeHtml(costaRicaDateTimeInput(product?.drop_available_at))}"><span class="muted">La hora se interpreta en Costa Rica. La prenda aparecerá como “Próximamente” y no se podrá comprar hasta esa fecha. Déjala vacía para publicarla de inmediato.</span></label><label>Moneda del costo<select id="pCostCurrency"><option value="CRC" ${(product?.cost_currency||'CRC')==='CRC'?'selected':''}>CRC</option><option value="USD" ${(product?.cost_currency||'CRC')==='USD'?'selected':''}>USD</option></select></label><label>Costo unitario<input id="pCost" type="number" value="${Number(product?.cost||0)}" min="0" step="0.01"></label><label>Moneda del precio<select id="pPriceCurrency"><option value="CRC" ${(product?.currency||'CRC')==='CRC'?'selected':''}>CRC</option><option value="USD" ${(product?.currency||'CRC')==='USD'?'selected':''}>USD</option></select></label><label>Precio de venta<input id="pPrice" type="number" value="${Number(product?.price||0)}" min="0" step="0.01"></label></div><label>Tallas y existencias<input id="pSizes" value="${escapeHtml(sizes)}" placeholder="S:5, M:10, L:8, XL:4"><span class="muted">Formato: TALLA:CANTIDAD, separados por comas.</span></label><label>Colores opcionales<input id="pColor" value="${escapeHtml(product?.product_color||variants[0]?.color||'')}" placeholder="Negro, Blanco"></label><p class="muted">Las existencias se administran por talla y se publican automáticamente en la tienda.</p><button class="primary" onclick="${product?`saveProduct('${product.id}')`:'createProduct()'}">${product?'GUARDAR CAMBIOS':'GUARDAR PRODUCTO'}</button></div>`);
 }
 
