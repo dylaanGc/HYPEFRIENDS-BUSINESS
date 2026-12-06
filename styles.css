@@ -201,9 +201,6 @@ body{background:#090909}
 .overview-metrics .label{font-size:12px;letter-spacing:.4px;color:#aaa}
 .overview-metrics .metric{font-size:24px;margin-top:6px}
 .overview-metrics .metric-note{background:#332610;border:1px solid #5b4514;border-radius:9px;padding:8px 11px;color:#f3c438;font-size:12px}
-.inventory-cost-card .metric-left>div{min-width:0}
-.inventory-cost-currency-control{display:grid;gap:5px;justify-items:end;color:#888;font-size:9px}
-.inventory-cost-currency-control select{width:66px;padding:7px 8px;border-radius:9px;background:#101011;font-size:10px}
 .featured-inventory{margin:24px 0;padding:22px}
 .featured-inventory .section-title{margin:0 0 15px}
 .featured-inventory .section-title h2{text-transform:uppercase;letter-spacing:1px}
@@ -211,6 +208,7 @@ body{background:#090909}
 .featured-list{display:grid;gap:10px}
 .featured-product{display:flex;align-items:center;gap:14px;min-width:0;border:1px solid #29292c;border-radius:18px;padding:14px 16px}
 .featured-icon{display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:15px;background:#242427;color:#a2a2a7;font-size:27px}
+.featured-icon img{display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}
 .featured-info{display:grid;gap:4px;min-width:0;flex:1}
 .featured-info b{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .featured-info small{color:#88888e;font-size:11px}

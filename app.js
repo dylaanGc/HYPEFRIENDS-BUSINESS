@@ -37,7 +37,6 @@ const state = {
   dataLoaded: false,
   view: 'dashboard',
   chartCurrency: localStorage.getItem('hf_dashboard_chart_currency') === 'USD' ? 'USD' : 'CRC',
-  inventoryCostCurrency: localStorage.getItem('hf_inventory_cost_currency') === 'USD' ? 'USD' : 'CRC',
   realtime: null
 };
 
@@ -338,13 +337,6 @@ function setChartCurrency(currency){
   render('dashboard');
 }
 
-function setInventoryCostCurrency(currency){
-  if(currency!=='CRC'&&currency!=='USD')return;
-  state.inventoryCostCurrency=currency;
-  localStorage.setItem('hf_inventory_cost_currency',currency);
-  render('dashboard');
-}
-
 function render(view='dashboard') {
   state.view=view;
   document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active', b.dataset.view===view));
@@ -379,7 +371,6 @@ function dashboard(c) {
   const todayTotal=salesToday.reduce((sum,s)=>sum+convertCurrencyAmount(s.total,s.currency||'CRC','CRC'),0)
     +webSalesToday.reduce((sum,order)=>sum+convertCurrencyAmount(order.total,order.currency||'CRC','CRC'),0);
   const crc=totals('CRC');
-  const inventoryCost=state.products.reduce((sum,p)=>sum+convertCurrencyAmount(Number(p.stock||0)*Number(p.cost||0),p.cost_currency||p.currency||'CRC',state.inventoryCostCurrency),0);
   const soldToday=salesToday.reduce((sum,s)=>sum+(s.sale_items||[]).reduce((n,item)=>n+Number(item.quantity||0),0),0);
   const webSoldToday=webSalesToday.reduce((sum,order)=>sum+(order.web_order_items||[]).reduce((n,item)=>n+Number(item.quantity||0),0),0);
   const pending=state.sales.filter(s=>Number(s.paid)<Number(s.total));
@@ -422,7 +413,7 @@ function dashboard(c) {
   const chartMarkers=chartPoints.map(point=>`<circle class="sales-chart-point${point.day.key===now?' is-today':''}" cx="${point.x}" cy="${point.y}" r="${point.day.key===now?5:3.5}"><title>${escapeHtml(point.day.label)} · ${money(point.day.total)}</title></circle>`).join('');
   const weeklyTotal=salesByDay.reduce((sum,day)=>sum+day.total,0);
   const pendingHtml=pending.slice().sort((a,b)=>convertCurrencyAmount(b.total-b.paid,b.currency||'CRC','CRC')-convertCurrencyAmount(a.total-a.paid,a.currency||'CRC','CRC')).slice(0,5).map(s=>`<div class="payment-row"><span>${escapeHtml(s.customer)}<br><small class="muted">${escapeHtml(s.id.slice(0,8))} · Abonado ${money(s.paid,s.currency)}</small></span><span class="orange">${money(Number(s.total)-Number(s.paid),s.currency)}</span></div>`).join('')||'<p class="muted">No hay apartados pendientes.</p>';
-  const featuredProducts=state.products.slice(0,5).map(p=>`<div class="featured-product"><span class="featured-icon" aria-hidden="true">◇</span><span class="featured-info"><b>${escapeHtml(p.name)}</b><small>Talla: ${escapeHtml(p.size||'—')} · Stock: ${Number(p.stock)}</small></span><strong>${money(p.price,p.currency)}</strong></div>`).join('')||'<p class="muted">Agrega productos para verlos aquí.</p>';
+  const featuredProducts=state.products.slice(0,5).map(p=>`<div class="featured-product"><span class="featured-icon" aria-hidden="true">${p.image_url?`<img src="${escapeHtml(p.image_url)}" alt="">`:'◇'}</span><span class="featured-info"><b>${escapeHtml(p.name)}</b><small>Talla: ${escapeHtml(p.size||'—')} · Stock: ${Number(p.stock)}</small></span><strong>${money(p.price,p.currency)}</strong></div>`).join('')||'<p class="muted">Agrega productos para verlos aquí.</p>';
   c.innerHTML=`
     <div class="content-intro"><div><h2>Resumen del negocio</h2><p>Controla tus ventas, inventario y apartados</p></div></div>
     <section class="card sales-overview">
@@ -440,7 +431,6 @@ function dashboard(c) {
     </section>
     <div class="grid overview-metrics">
       ${metricCard('Ventas y pedidos web',money(crc.total),'▣','')}
-      <div class="card metric-card inventory-cost-card"><div class="metric-left"><span class="metric-icon green">◇</span><div><div class="label">Costo de mercadería</div><div class="metric">${money(inventoryCost,state.inventoryCostCurrency)}</div></div></div><label class="inventory-cost-currency-control"><span>Ver en</span><select aria-label="Moneda del costo de mercadería" onchange="setInventoryCostCurrency(this.value)"><option value="CRC" ${state.inventoryCostCurrency==='CRC'?'selected':''}>CRC</option><option value="USD" ${state.inventoryCostCurrency==='USD'?'selected':''}>USD</option></select></label></div>
       ${metricCard('Gastos totales',money(crc.expenses),'▦','blue')}
       ${metricCard('Dinero en apartados',money(pendingTotal),'⬡','yellow',`${pending.length} activos`)}
     </div>
@@ -475,7 +465,7 @@ function saleTable(n=99) {
 function sales(c){c.innerHTML=`<div class="content-intro"><div><h2>Todas las ventas</h2><p>Ventas y pagos en colones o dólares, según la moneda elegida para cada venta.</p></div><button class="primary" onclick="openSale()">＋ NUEVA VENTA</button></div>${saleTable()}`;}
 
 function inventory(c){
-  c.innerHTML=`<div class="content-intro"><div><h2>Control de inventario</h2><p>Productos, tallas, variantes y publicación online sincronizada</p></div><button class="primary inventory-add" onclick="openProduct()">＋ <span>AGREGAR PRODUCTO</span></button></div><div class="table-wrap inventory-table"><table><thead><tr><th>Producto</th><th>Categoria / Tallas</th><th>Stock</th><th>Costo unit.</th><th>Precio venta</th><th>Acciones</th></tr></thead><tbody>${state.products.map(p=>`<tr><td class="inventory-name"><span class="inventory-thumb">${p.image_url?`<img src="${escapeHtml(p.image_url)}" alt="Foto de ${escapeHtml(p.name)}" loading="lazy">`:'◇'}</span><span class="inventory-product-info"><span>${escapeHtml(p.name)}</span><span class="muted">${p.publish_online===false||p.active===false?'No publicado':p.store_product_id?'Publicado en tienda':'Pendiente de sincronizar'}${p.drop_available_at?` · Lanzamiento ${escapeHtml(formatCostaRicaDateTime(p.drop_available_at))}`:''}</span><button class="secondary small inventory-photo-edit" onclick="openProductPhoto('${p.id}')">${p.image_url?'CAMBIAR FOTO':'AGREGAR FOTO'}</button></span></td><td>${escapeHtml(p.category_slug||p.category||'General')}<br><span class="muted">${escapeHtml((p.variants||[]).map(v=>`${v.size}: ${v.stock}`).join(', ')||p.size||'—')}</span></td><td><span class="stock-badge">${Number(p.stock)} disp.</span></td><td>${money(p.cost,p.cost_currency||p.currency||'CRC')}</td><td class="inventory-price">${money(p.price,p.currency)}</td><td><div class="actions"><button class="secondary small" onclick="openProduct('${p.id}')">EDITAR</button><button class="secondary small" onclick="openStockAdjustment('${p.id}')">AJUSTAR</button><button class="delete-button" onclick="deleteProduct('${p.id}')">QUITAR</button></div></td></tr>`).join('')||'<tr><td colspan="6" class="muted">No hay productos. Agrega el primero con el botón superior.</td></tr>'}</tbody></table></div>`;
+  c.innerHTML=`<div class="content-intro"><div><h2>Control de inventario</h2><p>Productos, tallas, variantes y publicación online sincronizada</p></div><button class="primary inventory-add" onclick="openProduct()">＋ <span>AGREGAR PRODUCTO</span></button></div><div class="table-wrap inventory-table"><table><thead><tr><th>Producto</th><th>Categoria / Tallas</th><th>Stock</th><th>Precio venta</th><th>Acciones</th></tr></thead><tbody>${state.products.map(p=>`<tr><td class="inventory-name"><span class="inventory-thumb">${p.image_url?`<img src="${escapeHtml(p.image_url)}" alt="Foto de ${escapeHtml(p.name)}" loading="lazy">`:'◇'}</span><span class="inventory-product-info"><span>${escapeHtml(p.name)}</span><span class="muted">${p.publish_online===false||p.active===false?'No publicado':p.store_product_id?'Publicado en tienda':'Pendiente de sincronizar'}${p.drop_available_at?` · Lanzamiento ${escapeHtml(formatCostaRicaDateTime(p.drop_available_at))}`:''}</span><button class="secondary small inventory-photo-edit" onclick="openProductPhoto('${p.id}')">${p.image_url?'CAMBIAR FOTO':'AGREGAR FOTO'}</button></span></td><td>${escapeHtml(p.category_slug||p.category||'General')}<br><span class="muted">${escapeHtml((p.variants||[]).map(v=>`${v.size}: ${v.stock}`).join(', ')||p.size||'—')}</span></td><td><span class="stock-badge">${Number(p.stock)} disp.</span></td><td class="inventory-price">${money(p.price,p.currency)}</td><td><div class="actions"><button class="secondary small" onclick="openProduct('${p.id}')">EDITAR</button><button class="secondary small" onclick="openStockAdjustment('${p.id}')">AJUSTAR</button><button class="delete-button" onclick="deleteProduct('${p.id}')">QUITAR</button></div></td></tr>`).join('')||'<tr><td colspan="5" class="muted">No hay productos. Agrega el primero con el botón superior.</td></tr>'}</tbody></table></div>`;
 }
 
 function finance(c){

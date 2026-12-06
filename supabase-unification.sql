@@ -174,7 +174,18 @@ end; $$;
 
 create or replace function public.sync_product_catalog_trigger()
 returns trigger language plpgsql security definer set search_path='' as $$
-declare p uuid; begin p:=coalesce(new.id,old.id); perform public.sync_web_catalog_from_product(p); return coalesce(new,old); end; $$;
+begin
+  if tg_op='DELETE' then
+    if old.store_product_id is not null and old.store_product_id<>'' then
+      update public.web_store_catalog
+      set active=false,product_id=null,updated_at=now()
+      where store_product_id=old.store_product_id;
+    end if;
+    return old;
+  end if;
+  perform public.sync_web_catalog_from_product(new.id);
+  return new;
+end; $$;
 drop trigger if exists trg_sync_product_catalog on public.products;
 create trigger trg_sync_product_catalog after insert or update or delete on public.products
 for each row execute function public.sync_product_catalog_trigger();
