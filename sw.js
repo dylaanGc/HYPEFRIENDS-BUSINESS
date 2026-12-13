@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hf-business-v31';
+const CACHE_NAME = 'hf-business-v32';
 const APP_FILES = [
   './',
   './index.html',

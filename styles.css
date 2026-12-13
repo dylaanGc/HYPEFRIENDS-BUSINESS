@@ -227,7 +227,11 @@ body{background:#090909}
 .product-photo-preview{display:block;width:min(100%,320px);max-height:320px;aspect-ratio:1;object-fit:contain;margin:0 auto;border:1px solid #343438;border-radius:12px;background:#101011}
 .product-photo-empty{display:grid;place-items:center;width:min(100%,320px);aspect-ratio:1;margin:0 auto;border:1px dashed #454549;border-radius:12px;background:#101011;color:#85858a;font-size:48px}
 .product-photo-empty[hidden],.product-photo-preview[hidden]{display:none}
+.drop-photo-frame{margin:0 0 12px;overflow:hidden;border:1px solid #343438;border-radius:8px;background:#101011}
+.drop-photo-preview{display:block;width:100%;max-height:220px;aspect-ratio:16/7;object-fit:cover}
+.drop-photo-empty{display:grid;place-items:center;min-height:120px;color:#85858a;font-size:10px;letter-spacing:1px}
 #saveProductPhotoButton:disabled{opacity:.5;cursor:not-allowed}
+#saveDropPhotoButton:disabled{opacity:.5;cursor:not-allowed}
 .inventory-price{font-weight:700;color:#fff!important}
 .stock-badge{display:inline-block;background:#102c24;color:#36d0a1;padding:6px 9px;border-radius:9px;font-weight:700}
 .installment-list{display:grid;gap:16px}

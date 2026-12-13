@@ -27,6 +27,9 @@ const state = {
   expenses: [],
   customers: [],
   categories: [],
+  dropSettings: null,
+  dropReminders: [],
+  dropDataError: null,
   role: 'admin',
   webOrders: [],
   webOrdersError: null,
@@ -50,6 +53,7 @@ const convertCurrencyAmount = (amount, from, to) => {
 };
 const currencyLabel = currency => currency==='USD'?'dólares':'colones';
 let productPhotoPreviewUrl=null;
+let dropPhotoPreviewUrl=null;
 
 const costaRicaDateKey = date => {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -209,10 +213,12 @@ async function startApp(session) {
 function stopApp() {
   if (state.realtime) db.removeChannel(state.realtime);
   state.realtime = null;
+  if(dropPhotoPreviewUrl){URL.revokeObjectURL(dropPhotoPreviewUrl);dropPhotoPreviewUrl=null;}
   state.user = null;
   state.session = null;
   state.sales=[]; state.products=[]; state.expenses=[]; state.customers=[];
   state.webOrders=[]; state.webOrdersError=null; state.notifiedWebOrderIds.clear();
+  state.dropSettings=null; state.dropReminders=[]; state.dropDataError=null;
   state.dataLoaded = false;
   showLogin(true);
 }
@@ -244,14 +250,16 @@ function applyRoleAccess() {
 
 async function loadAll() {
   setSync(true, 'Cargando datos...');
-  const [p,c,e,s,w,cat,v] = await Promise.all([
+  const [p,c,e,s,w,cat,v,drop,reminders] = await Promise.all([
     db.from('products').select('*').order('created_at', {ascending:true}),
     db.from('customers').select('*').order('created_at', {ascending:true}),
     db.from('expenses').select('*').order('created_at', {ascending:true}),
     db.from('sales').select('*, customers(name,phone,email), sale_items(*, products(name)), payments(*)').order('created_at', {ascending:true}),
     db.from('web_orders').select('*, web_order_items(*), web_order_activity(*), web_order_payments(*)').order('created_at', {ascending:false}),
     db.from('product_categories').select('*').order('sort_order', {ascending:true}),
-    db.from('product_variants').select('*').order('size', {ascending:true})
+    db.from('product_variants').select('*').order('size', {ascending:true}),
+    db.from('web_drop_settings').select('*').eq('id','main').maybeSingle(),
+    db.from('web_drop_reminders').select('*').order('created_at', {ascending:false}).limit(200)
   ]);
   const err = p.error || c.error || e.error || s.error;
   if (err) {
@@ -261,6 +269,15 @@ async function loadAll() {
     return false;
   }
   state.categories = cat.error ? [] : (cat.data || []);
+  state.dropSettings = drop.error ? null : drop.data;
+  state.dropReminders = reminders.error ? [] : (reminders.data || []);
+  const dropError = drop.error || reminders.error;
+  state.dropDataError = dropError
+    ? dropError.code === '42P01' || dropError.code === 'PGRST205'
+      ? 'Aplica supabase-drop-reminders.sql en Supabase para habilitar el contador y los avisos.'
+      : `No se pudieron cargar los datos del drop: ${dropError.message}`
+    : null;
+  if (dropError) console.error('Drop management load:', dropError);
   const variants = v.error ? [] : (v.data || []);
   state.products = (p.data || []).map(product => ({
     ...product,
@@ -298,6 +315,7 @@ function subscribeRealtime() {
   if (state.realtime) db.removeChannel(state.realtime);
   const tables = ['products','customers','sales','sale_items','payments','expenses'];
   if(!state.webOrdersError)tables.push('web_orders','web_order_items','web_order_activity','web_order_payments');
+  if(!state.dropDataError)tables.push('web_drop_settings','web_drop_reminders');
   let channel = db.channel('hypefriends-business-sync');
   tables.forEach(table => {
     channel = channel.on('postgres_changes', {event:'*', schema:'public', table}, async payload => {
@@ -338,15 +356,17 @@ function setChartCurrency(currency){
 }
 
 function render(view='dashboard') {
+  if(state.view==='launches'&&view!=='launches'&&dropPhotoPreviewUrl){URL.revokeObjectURL(dropPhotoPreviewUrl);dropPhotoPreviewUrl=null;}
   state.view=view;
   document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active', b.dataset.view===view));
-  $('#viewTitle').textContent={dashboard:'INICIO',sales:'VENTAS',inventory:'INVENTARIO',finance:'GASTOS',customers:'CLIENTES',installments:'APARTADOS',history:'REPORTES',webOrders:'COMPRAS DE SITIO WEB'}[view] || 'INICIO';
+  $('#viewTitle').textContent={dashboard:'INICIO',sales:'VENTAS',inventory:'INVENTARIO',finance:'GASTOS',launches:'LANZAMIENTOS',customers:'CLIENTES',installments:'APARTADOS',history:'REPORTES',webOrders:'COMPRAS DE SITIO WEB'}[view] || 'INICIO';
   updateWebOrderIndicators();
   const c=$('#content');
   if(view==='dashboard') dashboard(c);
   if(view==='sales') sales(c);
   if(view==='inventory') inventory(c);
   if(view==='finance') finance(c);
+  if(view==='launches') launches(c);
   if(view==='customers') customers(c);
   if(view==='installments') installments(c);
   if(view==='history') history(c);
@@ -468,10 +488,144 @@ function inventory(c){
   c.innerHTML=`<div class="content-intro"><div><h2>Control de inventario</h2><p>Productos, tallas, variantes y publicación online sincronizada</p></div><button class="primary inventory-add" onclick="openProduct()">＋ <span>AGREGAR PRODUCTO</span></button></div><div class="table-wrap inventory-table"><table><thead><tr><th>Producto</th><th>Categoria / Tallas</th><th>Stock</th><th>Precio venta</th><th>Acciones</th></tr></thead><tbody>${state.products.map(p=>`<tr><td class="inventory-name"><span class="inventory-thumb">${p.image_url?`<img src="${escapeHtml(p.image_url)}" alt="Foto de ${escapeHtml(p.name)}" loading="lazy">`:'◇'}</span><span class="inventory-product-info"><span>${escapeHtml(p.name)}</span><span class="muted">${p.publish_online===false||p.active===false?'No publicado':p.store_product_id?'Publicado en tienda':'Pendiente de sincronizar'}${p.drop_available_at?` · Lanzamiento ${escapeHtml(formatCostaRicaDateTime(p.drop_available_at))}`:''}</span><button class="secondary small inventory-photo-edit" onclick="openProductPhoto('${p.id}')">${p.image_url?'CAMBIAR FOTO':'AGREGAR FOTO'}</button></span></td><td>${escapeHtml(p.category_slug||p.category||'General')}<br><span class="muted">${escapeHtml((p.variants||[]).map(v=>`${v.size}: ${v.stock}`).join(', ')||p.size||'—')}</span></td><td><span class="stock-badge">${Number(p.stock)} disp.</span></td><td class="inventory-price">${money(p.price,p.currency)}</td><td><div class="actions"><button class="secondary small" onclick="openProduct('${p.id}')">EDITAR</button><button class="secondary small" onclick="openStockAdjustment('${p.id}')">AJUSTAR</button><button class="delete-button" onclick="deleteProduct('${p.id}')">QUITAR</button></div></td></tr>`).join('')||'<tr><td colspan="5" class="muted">No hay productos. Agrega el primero con el botón superior.</td></tr>'}</tbody></table></div>`;
 }
 
-function finance(c){
+function renderFinanceOrLaunches(c,showLaunches=false){
   const crc=totals('CRC');
   const webReceived=state.webOrders.filter(order=>order.payment_status==='paid').reduce((sum,order)=>sum+convertCurrencyAmount(order.total,order.currency||'CRC','CRC'),0);
+  const dropSettings=state.dropSettings||{};
+  const reminders=state.dropReminders;
+  const reminderRows=reminders.map(reminder=>{
+    const status={
+      pending:['Pendiente de lanzamiento','orange'],
+      processing:['Enviando correo','orange'],
+      sent:['Aviso enviado','green'],
+      failed:['Error al enviar','red'],
+      cancelled:['Cancelado por cambio de fecha','']
+    }[reminder.status]||['Estado desconocido',''];
+    const retry=reminder.status==='failed'?`<button class="secondary small" onclick="retryDropReminder('${reminder.id}')">REINTENTAR</button>`:'';
+    return `<tr><td><b>${escapeHtml(reminder.drop_name)}</b><br><span class="muted">${reminder.drop_available_at?escapeHtml(formatCostaRicaDateTime(reminder.drop_available_at)):''}</span></td><td>${escapeHtml(reminder.email)}</td><td><span class="badge ${status[1]}">${status[0]}</span>${reminder.last_error?`<br><span class="muted">${escapeHtml(reminder.last_error)}</span>`:''}</td><td>${reminder.sent_at?escapeHtml(formatCostaRicaDateTime(reminder.sent_at)):escapeHtml(formatCostaRicaDateTime(reminder.created_at))}</td><td><div class="actions">${retry}<button class="delete-button" onclick="deleteDropReminder('${reminder.id}')">QUITAR</button></div></td></tr>`;
+  }).join('');
+  const dropImage=dropSettings.drop_image_url
+    ? `<img id="dropPhotoPreview" class="drop-photo-preview" src="${escapeHtml(dropSettings.drop_image_url)}" alt="Imagen de ${escapeHtml(dropSettings.drop_name||'próximo drop')}">`
+    : '<div id="dropPhotoEmpty" class="drop-photo-empty">IMAGEN DEL DROP</div>';
+  const dropPanel=state.dropDataError
+    ? `<div class="card"><p class="muted">${escapeHtml(state.dropDataError)}</p></div>`
+    : `<div class="grid dashboard-hero"><section class="card"><div class="section-title"><h2>Contador del próximo drop</h2><span class="badge">${dropSettings.drop_available_at?`Programado · ${escapeHtml(formatCostaRicaDateTime(dropSettings.drop_available_at))}`:'Sin fecha'}</span></div><div class="form"><label>Nombre del drop<input id="dropName" maxlength="100" value="${escapeHtml(dropSettings.drop_name||'HYPEFRIENDS DROP 002')}"></label><label>Fecha y hora de lanzamiento<input id="dropAvailableAt" type="datetime-local" step="60" value="${escapeHtml(costaRicaDateTimeInput(dropSettings.drop_available_at))}"><span class="muted">Hora de Costa Rica. Se mostrará en la tienda y se enviará el correo cuando llegue la fecha. Déjala vacía para pausar el contador.</span></label><button class="primary" onclick="saveDropSettings()">GUARDAR LANZAMIENTO</button></div></section><section class="card"><div class="section-title"><h2>Imagen del drop</h2></div><div id="dropPhotoFrame" class="drop-photo-frame">${dropImage}</div><div class="form"><label>Seleccionar imagen<input id="dropPhotoFile" type="file" accept="image/jpeg,image/png,image/webp" onchange="previewDropPhoto(this)"></label><p id="dropPhotoSelection" class="muted" aria-live="polite">JPG, PNG o WebP. Las imágenes grandes se optimizan automáticamente.</p><div class="actions"><button id="saveDropPhotoButton" class="primary" onclick="saveDropPhoto()" disabled>GUARDAR IMAGEN</button>${dropSettings.drop_image_url?'<button class="delete-button" onclick="removeDropPhoto()">QUITAR IMAGEN</button>':''}</div></div></section><section class="card"><div class="label">Solicitudes «Recordarme»</div><div class="metric">${reminders.filter(row=>row.status!=='cancelled').length}</div><p class="muted">Correos registrados para el lanzamiento actual e historial de envíos.</p><p class="muted">El aviso se enviará automáticamente cuando llegue la fecha programada.</p></section></div><div class="section-title"><h2>Correos de «Recordarme»</h2><span class="muted">Máximo 200 registros recientes</span></div><div class="table-wrap"><table><thead><tr><th>Drop</th><th>Correo del cliente</th><th>Estado</th><th>Registro / envío</th><th>Acción</th></tr></thead><tbody>${reminderRows||'<tr><td colspan="5" class="muted">Todavía no hay clientes inscritos al recordatorio.</td></tr>'}</tbody></table></div>`;
+  if(showLaunches){
+    c.innerHTML=`<div class="content-intro"><div><h2>Lanzamientos</h2><p>Administra el contador, la imagen y los avisos del próximo drop.</p></div></div><div class="section-title"><h2>Control de lanzamientos</h2></div>${dropPanel}`;
+    return;
+  }
   c.innerHTML=`<div class="content-intro"><div><h2>Gastos</h2><p>Registra gastos en colones o dólares; los resúmenes se muestran en colones.</p></div><button class="primary" onclick="openExpense()">+ REGISTRAR GASTO</button></div><div class="grid stats"><div class="card"><div class="label">Ventas manuales (equiv. CRC)</div><div class="metric">${money(crc.total)}</div><p class="muted">Los pedidos web permanecen separados de las ventas manuales.</p></div><div class="card"><div class="label">Cobros web verificados</div><div class="metric">${money(webReceived)}</div></div><div class="card"><div class="label">Gastos (equiv. CRC)</div><div class="metric orange">${money(crc.expenses)}</div></div></div><div class="section-title"><h2>Movimientos de gastos</h2></div><div class="table-wrap"><table><thead><tr><th>Concepto</th><th>Monto</th><th>Fecha</th><th>Acción</th></tr></thead><tbody>${state.expenses.slice().reverse().map(x=>`<tr><td>${escapeHtml(x.note)}</td><td>${money(x.amount,x.currency)}</td><td>${dateKey(x.created_at)}</td><td><button class="delete-button" onclick="deleteExpense('${x.id}')">QUITAR</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">No hay gastos. Registra el primero con el botón superior.</td></tr>'}</tbody></table></div>`;
+}
+
+function finance(c){renderFinanceOrLaunches(c);}
+function launches(c){renderFinanceOrLaunches(c,true);}
+
+async function saveDropSettings(){
+  const name=$('#dropName').value.trim(),launchValue=$('#dropAvailableAt').value;
+  if(!name||name.length>100)return toast('Escribe un nombre válido para el drop.');
+  const launchDate=launchValue?new Date(`${launchValue}:00-06:00`):null;
+  if(launchValue&&Number.isNaN(launchDate.getTime()))return toast('Revisa la fecha y hora del lanzamiento.');
+  const current=state.dropSettings;
+  const unchanged=current&&current.drop_name===name&&
+    (current.drop_available_at?new Date(current.drop_available_at).getTime():null)===(launchDate?launchDate.getTime():null);
+  const row={
+    id:'main',
+    drop_id:unchanged?current.drop_id:crypto.randomUUID(),
+    drop_name:name,
+    drop_available_at:launchDate?.toISOString()||null,
+    drop_image_url:current?.drop_image_url||null
+  };
+  const {error}=await db.from('web_drop_settings').upsert(row,{onConflict:'id'});
+  if(error){console.error('Drop settings save:',error);return toast(`No se guardó el lanzamiento: ${error.message}`);}
+  if(dropPhotoPreviewUrl){URL.revokeObjectURL(dropPhotoPreviewUrl);dropPhotoPreviewUrl=null;}
+  await loadAll();render('launches');toast('LANZAMIENTO ACTUALIZADO');
+}
+
+function previewDropPhoto(input){
+  const file=input.files?.[0];
+  const selection=$('#dropPhotoSelection');
+  const saveButton=$('#saveDropPhotoButton');
+  if(dropPhotoPreviewUrl){URL.revokeObjectURL(dropPhotoPreviewUrl);dropPhotoPreviewUrl=null;}
+  if(!file){
+    selection.textContent='JPG, PNG o WebP. Las imágenes grandes se optimizan automáticamente.';
+    saveButton.disabled=true;
+    return;
+  }
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type)){
+    selection.textContent='Formato no compatible. Selecciona una imagen JPG, PNG o WebP.';
+    saveButton.disabled=true;
+    return;
+  }
+  selection.textContent=`Imagen lista: ${file.name} (${(file.size/1024/1024).toFixed(2)} MB).`;
+  saveButton.disabled=false;
+  dropPhotoPreviewUrl=URL.createObjectURL(file);
+  const frame=$('#dropPhotoFrame');
+  frame.innerHTML=`<img id="dropPhotoPreview" class="drop-photo-preview" src="${escapeHtml(dropPhotoPreviewUrl)}" alt="Vista previa de la imagen del drop">`;
+}
+
+async function saveDropPhoto(){
+  const file=$('#dropPhotoFile')?.files?.[0];
+  if(!file)return toast('Selecciona una imagen para continuar.');
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type))return toast('Elige una imagen JPG, PNG o WebP.');
+  const button=$('#saveDropPhotoButton');
+  button.disabled=true;
+  button.textContent='OPTIMIZANDO Y SUBIENDO…';
+  let uploadFile;
+  try{
+    uploadFile=await optimizeProductPhoto(file);
+  }catch(error){
+    console.error('Drop photo processing:',error);
+    button.disabled=false;
+    button.textContent='GUARDAR IMAGEN';
+    return toast(error.message);
+  }
+  const storagePath='drops/main/photo';
+  const {error:uploadError}=await db.storage.from('product-images').upload(storagePath,uploadFile,{
+    cacheControl:'3600',
+    contentType:uploadFile.type,
+    upsert:true
+  });
+  if(uploadError){console.error('Drop photo upload:',uploadError);button.disabled=false;button.textContent='GUARDAR IMAGEN';return toast(`No se pudo subir la imagen: ${uploadError.message}`);}
+  const {data:{publicUrl}}=db.storage.from('product-images').getPublicUrl(storagePath);
+  const {data,error}=await db.from('web_drop_settings').update({
+    drop_image_url:`${publicUrl}?v=${Date.now()}`,
+    updated_at:new Date().toISOString()
+  }).eq('id','main').select('id').maybeSingle();
+  if(error||!data){
+    console.error('Drop photo setting update:',error);
+    button.disabled=false;
+    button.textContent='GUARDAR IMAGEN';
+    return toast(`La imagen se subió, pero no se pudo guardar: ${error?.message||'no se encontró el lanzamiento'}`);
+  }
+  if(dropPhotoPreviewUrl){URL.revokeObjectURL(dropPhotoPreviewUrl);dropPhotoPreviewUrl=null;}
+  await loadAll();render('launches');toast('IMAGEN DEL DROP ACTUALIZADA');
+}
+
+async function removeDropPhoto(){
+  if(!window.confirm('¿Quitar la imagen del drop de la tienda?'))return;
+  const {data,error}=await db.from('web_drop_settings').update({
+    drop_image_url:null,
+    updated_at:new Date().toISOString()
+  }).eq('id','main').select('id').maybeSingle();
+  if(error||!data){console.error('Drop photo removal:',error);return toast('No se pudo quitar la imagen del drop.');}
+  if(dropPhotoPreviewUrl){URL.revokeObjectURL(dropPhotoPreviewUrl);dropPhotoPreviewUrl=null;}
+  await loadAll();render('launches');toast('IMAGEN DEL DROP QUITADA');
+}
+
+async function deleteDropReminder(id){
+  const reminder=state.dropReminders.find(row=>row.id===id);if(!reminder)return;
+  if(!window.confirm(`¿Quitar el aviso para ${reminder.email}?`))return;
+  const {data,error}=await db.from('web_drop_reminders').delete().eq('id',id).select('id').maybeSingle();
+  if(error||!data){console.error('Drop reminder delete:',error);return toast('No se pudo quitar el aviso.');}
+  await loadAll();render('launches');toast('AVISO QUITADO');
+}
+
+async function retryDropReminder(id){
+  const {error}=await db.from('web_drop_reminders').update({
+    status:'pending',attempt_count:0,next_attempt_at:new Date().toISOString(),last_error:null
+  }).eq('id',id).eq('status','failed');
+  if(error){console.error('Drop reminder retry:',error);return toast('No se pudo programar el reintento.');}
+  await loadAll();render('launches');toast('REINTENTO PROGRAMADO');
 }
 
 function customers(c){c.innerHTML=`<div class="content-intro"><div><h2>Clientes</h2><p>Administra la lista de clientes de tu tienda.</p></div><button class="primary" onclick="openCustomer()">+ CLIENTE</button></div><div class="product-list">${state.customers.map(x=>`<div class="card"><div class="product-head"><span class="metric-icon yellow">♙</span><button class="delete-button" onclick="deleteCustomer('${x.id}')">QUITAR</button></div><h3>${escapeHtml(x.name)}</h3><div class="muted">${escapeHtml(x.phone||'Sin teléfono')}</div>${x.email?`<div class="muted">${escapeHtml(x.email)}</div>`:''}</div>`).join('')||'<div class="card muted">Agrega tu primer cliente.</div>'}</div>`;}

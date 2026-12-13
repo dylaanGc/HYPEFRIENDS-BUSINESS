@@ -95,7 +95,7 @@ function validUuid(value: unknown): value is string {
       .test(value);
 }
 
-async function verifyTurnstile(token: unknown, remoteIp: string | null) {
+async function verifyTurnstile(token: unknown, remoteIp: string | null, expectedAction: string) {
   const secret = Deno.env.get("TURNSTILE_SECRET_KEY");
   if (!secret) {
     return { ok: false, error: "Falta configurar la verificación anti-robots." };
@@ -120,7 +120,7 @@ async function verifyTurnstile(token: unknown, remoteIp: string | null) {
       return false;
     }
   });
-  return result.success && result.action === "checkout" && validHostname
+  return result.success && result.action === expectedAction && validHostname
     ? { ok: true as const }
     : { ok: false, error: "La verificación expiró. Inténtalo de nuevo." };
 }
@@ -238,16 +238,63 @@ Deno.serve(async (request: Request) => {
     return respond(request, 400, { error: "Los datos del pedido no son válidos." });
   }
 
+  if (payload.action === "remind") {
+    const captcha = await verifyTurnstile(
+      payload.turnstileToken,
+      request.headers.get("CF-Connecting-IP"),
+      "drop_reminder",
+    );
+    if (!captcha.ok) return respond(request, 403, { error: captcha.error });
+
+    const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+    if (payload.consent !== true || email.length > 320 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return respond(request, 400, { error: "Escribe un correo válido y acepta recibir el aviso del lanzamiento." });
+    }
+
+    const { data: settings, error: settingsError } = await db
+      .from("web_drop_settings")
+      .select("drop_id,drop_name,drop_available_at")
+      .eq("id", "main")
+      .maybeSingle();
+    if (settingsError || !settings?.drop_available_at) {
+      console.error("Drop reminder settings:", settingsError?.message ?? "No launch date configured.");
+      return respond(request, 503, { error: "El recordatorio no está disponible en este momento." });
+    }
+    if (Date.parse(settings.drop_available_at) <= Date.now()) {
+      return respond(request, 409, { error: "Este lanzamiento ya está disponible." });
+    }
+
+    const { error: reminderError } = await db.from("web_drop_reminders").upsert({
+      drop_id: settings.drop_id,
+      drop_name: settings.drop_name,
+      drop_available_at: settings.drop_available_at,
+      email,
+    }, { onConflict: "drop_id,email", ignoreDuplicates: true });
+    if (reminderError) {
+      console.error("Drop reminder registration:", reminderError.message);
+      return respond(request, 503, { error: "No se pudo guardar el recordatorio. Inténtalo más tarde." });
+    }
+    return respond(request, 200, { registered: true });
+  }
+
   if (payload.action === "catalog") {
-    const { data, error } = await db
-      .from("web_store_catalog_inventory")
-      .select("store_product_id,product_name,unit_price,currency,available_sizes,size_stock,active,drop_available_at,available_stock,category,image_url,description")
-      .order("store_product_id");
+    const [{ data, error }, { data: dropSettings, error: dropSettingsError }] = await Promise.all([
+      db.from("web_store_catalog_inventory")
+        .select("store_product_id,product_name,unit_price,currency,available_sizes,size_stock,active,drop_available_at,available_stock,category,image_url,description")
+        .order("store_product_id"),
+      db.from("web_drop_settings").select("drop_name,drop_available_at,drop_image_url").eq("id", "main").maybeSingle(),
+    ]);
     if (error) {
       console.error("Website catalog load:", error.message);
       return respond(request, 503, { error: "No se pudo actualizar el inventario de la tienda." });
     }
+    if (dropSettingsError) {
+      console.error("Website drop settings load:", dropSettingsError.message);
+      return respond(request, 503, { error: "No se pudo actualizar el contador del lanzamiento." });
+    }
     return respond(request, 200, {
+      dropSettings,
       products: (data ?? []).map((product) => ({
         ...product,
         in_stock: product.active &&
@@ -344,6 +391,7 @@ Deno.serve(async (request: Request) => {
   const captcha = await verifyTurnstile(
     payload.turnstileToken,
     request.headers.get("CF-Connecting-IP"),
+    "checkout",
   );
   if (!captcha.ok) return respond(request, 403, { error: captcha.error });
 

@@ -56,5 +56,42 @@ Se requiere HTTPS; en iPhone, una PWA instalada y una versión compatible de iOS
 ## Fechas de lanzamiento de prendas
 Para programar desde Finanzas cuándo se puede comprar un producto en la tienda, ejecuta `supabase-product-launch-date.sql` en Supabase SQL Editor después de `supabase-unification.sql`. Luego edita el producto en **Inventario → Editar** y completa **Fecha de lanzamiento en tienda** con la hora de Costa Rica. La tienda lo mostrará como “Próximamente” y el checkout rechazará la compra hasta esa fecha. Deja el campo vacío para venderlo inmediatamente. La fecha y hora se sincronizan automáticamente con el catálogo web.
 
+## Contador del drop y recordatorios por correo
+La sección **Lanzamientos** de la app financiera controla el nombre, la fecha/hora del contador global y la imagen del drop de la tienda, y permite revisar, quitar o reintentar solicitudes de **Recordarme**. La imagen se guarda en el bucket público `product-images`; la tienda consume `dropSettings.drop_image_url` de la respuesta `catalog` de `create-web-order` y la muestra en el banner. No modifica inventario, apartados ni cálculos de gastos/ventas. Para habilitarla:
+
+1. Ejecuta `supabase-drop-reminders.sql` en Supabase SQL Editor después de `supabase-web-orders.sql` y `supabase-unification.sql`.
+2. Despliega desde el repositorio de la tienda las funciones actualizadas `create-web-order` y `send-drop-reminders`.
+3. En Supabase → **Edge Functions → Secrets**, configura `RESEND_API_KEY`, `DROP_REMINDER_FROM_EMAIL` (una dirección de un dominio verificado en Resend) y `DROP_REMINDER_CRON_SECRET` (un secreto aleatorio). Opcionalmente configura `DROP_REMINDER_STORE_URL`. No guardes estas credenciales en el repositorio ni en el sitio.
+4. Habilita las extensiones `pg_cron`, `pg_net` y `supabase_vault`. En SQL Editor, guarda el URL de la función y el mismo secreto del emisor en Vault:
+
+   ```sql
+   select vault.create_secret(
+     'https://ynowgseafcpcfgvsmkub.supabase.co/functions/v1/send-drop-reminders',
+     'drop-reminder-function-url'
+   );
+   select vault.create_secret('<EL MISMO DROP_REMINDER_CRON_SECRET>', 'drop-reminder-cron-secret');
+   ```
+
+5. Programa la revisión cada minuto en SQL Editor:
+
+   ```sql
+   select cron.schedule(
+     'send-drop-reminders-every-minute',
+     '* * * * *',
+     $$
+     select net.http_post(
+       url := (select decrypted_secret from vault.decrypted_secrets where name='drop-reminder-function-url'),
+       headers := jsonb_build_object(
+         'Content-Type','application/json',
+         'x-cron-secret',(select decrypted_secret from vault.decrypted_secrets where name='drop-reminder-cron-secret')
+       ),
+       body := '{}'::jsonb
+     );
+     $$
+   );
+   ```
+
+El cliente confirma su correo y acepta recibir el aviso; Turnstile protege el registro. Las direcciones solo son visibles para usuarios autenticados de Finanzas. Al llegar la fecha, el emisor envía un correo con Resend; los reintentos y errores aparecen en la lista. El sistema requiere que la función esté desplegada, el dominio de correo verificado y el cron activo.
+
 ## Publicación
 Sube todos los archivos de esta carpeta a un hosting HTTPS estático como Vercel, Netlify, Cloudflare Pages o GitHub Pages. Para que la instalación PWA y el login funcionen correctamente, la URL pública debe usar HTTPS.
